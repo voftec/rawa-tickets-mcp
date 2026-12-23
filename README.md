@@ -80,6 +80,58 @@ El endpoint queda en `http://127.0.0.1:3740/mcp`. Solo escucha en la máquina lo
 
 El agente debe confirmar con la persona la fecha, sección, fila, cantidad, preferencia de asientos contiguos y precio máximo antes de activar `seat_availability_start` con `autoSelect: true`.
 
+
+## Prompts de ejemplo
+
+Usa estos prompts como punto de partida. Sustituye fecha, sección, fila, cantidad y precio por lo que realmente quieras.
+
+1. `Abre la página oficial de Rawayana 2027 y avísame si aparece Cloudflare. No intentes resolverlo tú.`
+2. `Quédate esperando mi verificación humana y confirma cuándo la sesión quedó libre para continuar.`
+3. `Lista las fechas disponibles del concierto y dime cuáles están agotadas sin seleccionar nada.`
+4. `Cambia la fecha al 2 de abril de 2027 conservando esta misma sesión del navegador.`
+5. `Inicia la vigilancia de la cola virtual y avísame solo cuando la página de compra esté disponible.`
+6. `Diagnostica si tengo dos pestañas compitiendo por la cola y dime si hay pases duplicados o distintos.`
+7. `Lee la página actual y dime en qué estado está: landing, cola, preselección, mapa o checkout.`
+8. `Abre el mapa de la sección Z-123 sin seleccionar todavía ningún asiento.`
+9. `Busca 2 asientos contiguos en la sección Z-123, fila C. Primero haz una simulación sin reservar.`
+10. `Busca 3 asientos contiguos en Z-123, fila C, y dime los IDs antes de activar la selección.`
+11. `Busca 4 asientos cercanos en Z-123, fila C; acepta una separación máxima de 2 números entre vecinos.`
+12. `Busca 10 asientos en la sección Z-123; no tienen que ser contiguos, pero prioriza la misma fila.`
+13. `Vigila Z-123 fila C hasta que haya 2 asientos contiguos disponibles; no los selecciones automáticamente.`
+14. `Después de mostrarme los asientos encontrados, espera mi confirmación antes de activar autoSelect.`
+15. `Selecciona automáticamente 2 asientos contiguos cuando estén disponibles y confirma que el servidor no los revirtió.`
+16. `Si el servidor revierte una selección, detente y dime exactamente cuántos asientos quedaron confirmados.`
+17. `Detén todos los monitores activos de disponibilidad y dime qué quedó seleccionado, si algo quedó.`
+18. `Inspecciona las conexiones de red recientes y resume solo endpoints, métodos y estados, sin cookies ni tokens.`
+19. `Explica qué cambio de estado indica que un asiento pasó de bloqueado o vendido a liberado.`
+20. `Si reaparece Cloudflare, abre el relevo humano y espera; no uses ninguna técnica para evitarlo.`
+21. `Cuando lleguemos al botón Continuar o Agregar al carrito, devuélveme el control antes del checkout.`
+22. `Llena únicamente datos normales no sensibles; si aparece tarjeta, CVV, contraseña u OTP, detente.`
+23. `Avísame con el tiempo restante de la reserva apenas los asientos queden confirmados.`
+24. `Haz una prueba de extremo a extremo en modo observación: cola, mapa, búsqueda y selección simulada, sin reservar.`
+
+## Disclaimer y límites
+
+Este MCP es una herramienta **human-in-the-loop**, no un comprador autónomo completo. La persona debe:
+
+- resolver manualmente Cloudflare, CAPTCHAs o cualquier verificación humana;
+- autorizar la fecha, sección, fila, cantidad y criterio de asientos;
+- revisar la selección antes de continuar;
+- entrar al checkout, completar datos sensibles y decidir si compra.
+
+El MCP **no puede** y **no debe**:
+
+- resolver ni evadir Cloudflare, CAPTCHAs, controles antibot o la fila virtual;
+- ocultar la automatización para engañar sistemas de detección;
+- saltarse límites, restricciones o reglas del vendedor;
+- usar llamadas privadas para fabricar una reserva fuera del flujo del navegador;
+- introducir tarjetas, CVV, contraseñas, OTP, códigos de verificación ni datos bancarios;
+- confirmar, pagar o completar una compra;
+- garantizar disponibilidad, precio, reserva o compra de entradas;
+- impedir que Ticketmundo cambie el sitio, invalide sesiones o revierta selecciones.
+
+La página puede cambiar en cualquier momento. Trata cada uso como una operación supervisada y verifica el resultado en el navegador antes de proceder.
+
 ## Señales observadas
 
 - Cada función anuncia si requiere cola y el nombre del recurso que debe autorizarse.
@@ -98,14 +150,6 @@ El agente debe confirmar con la persona la fecha, sección, fila, cantidad, pref
 | `RAWAYANA_CDP_PORT` | `9222` |
 | `RAWAYANA_APPROVAL_PORT` | `3737` |
 | `RAWAYANA_MCP_PORT` | `3740` |
-
-## Límites de seguridad
-
-- No evade Cloudflare, CAPTCHAs, filas virtuales ni límites del vendedor.
-- No rellena tarjetas, CVV, contraseñas, OTP ni códigos de verificación.
-- No captura cuerpos de solicitudes, cookies ni cabeceras de autenticación.
-- No entra al checkout ni interactúa con el pago.
-- Usa un perfil de Chrome dedicado para no tocar el perfil personal.
 
 ## Licencia
 
