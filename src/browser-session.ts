@@ -892,12 +892,16 @@ export class BrowserSession {
         if (options.autoSelect) {
           const result = await frame.evaluate((seatIds) => {
             const scope = window as unknown as {
-              obj?: Record<string, { payload?: Record<string, unknown> }>;
-              appMap?: {
-                onClick: (item: unknown, x: number, y: number) => void;
-              };
+              obj?: Record<
+                string,
+                {
+                  payload?: Record<string, unknown> & {
+                    onClick?: (item: unknown, x: number, y: number) => void;
+                  };
+                }
+              >;
             };
-            if (!scope.obj || !scope.appMap) {
+            if (!scope.obj) {
               return { selected: [], missing: seatIds };
             }
             const selected: number[] = [];
@@ -914,7 +918,7 @@ export class BrowserSession {
                 missing.push(seatId);
                 continue;
               }
-              scope.appMap.onClick(item, 0, 0);
+              item.payload.onClick?.(item, 0, 0);
               selected.push(seatId);
             }
             return { selected, missing };
