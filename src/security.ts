@@ -2,7 +2,7 @@ const RISKY_ACTION =
   /\b(pay now|place order|complete (?:order|purchase)|confirm (?:order|purchase)|submit order|pagar ahora|finalizar compra|confirmar compra|realizar pedido)\b/i;
 
 const CHECKOUT_ACTION =
-  /\b(checkout|proceed to checkout|go to checkout|proceder al (?:checkout|pago)|continuar al pago|ir a pagar)\b/i;
+  /\b(checkout|proceed to checkout|go to checkout|proceder al (?:checkout|pago)|continuar al pago|ir a pagar|continuar|agregar al carrito|add to cart)\b/i;
 
 const SENSITIVE_AUTOCOMPLETE =
   /^(cc-|current-password|new-password|one-time-code)/i;
