@@ -1,4 +1,4 @@
-# Rawayana Tickets
+# rawa-tickets-mcp
 
 MCP human-in-the-loop para buscar y reservar entradas de Rawayana 2027 en Ticketmundo sin dejar a una persona mirando la fila virtual.
 
