@@ -84,7 +84,8 @@ El agente debe confirmar con la persona la fecha, sección, fila, cantidad, pref
 
 - Cada función anuncia si requiere cola y el nombre del recurso que debe autorizarse.
 - Ticketmundo conserva el puesto activo en `sessionStorage`, valida que el recurso autorizado coincida y envía un heartbeat cada 30 segundos.
-- Si una pestaña intenta usar un puesto autorizado para otro recurso, el cliente abandona ese puesto y vuelve a la landing. Por eso el MCP cambia de fecha en la misma pestaña y no mantiene dos colas simultáneas.
+- Si una pestaña usa un puesto autorizado para otro recurso, el cliente abandona ese puesto y vuelve a la landing.
+- La prueba con dos pestañas verificó que dos accesos ya concedidos pueden coexistir con pases y heartbeats independientes; no demostró qué causó un rebote anterior. Por eso cada monitor distingue cola, preselección, mapa y redirección.
 - El mapa consulta su servidor de reservas cada 500 ms. La respuesta distingue asientos liberados, vendidos, bloqueados, reservados por terceros y reservados por la sesión.
 - `seat_availability_start` lee ese estado ya cargado por la página. No añade sondeos al endpoint ni deduce disponibilidad por color.
 
