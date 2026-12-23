@@ -17,6 +17,8 @@ test("protege acciones de pago final", () => {
 test("devuelve el control antes del checkout", () => {
   assert.equal(actionRequiresHandoff({ text: "Proceder al pago" }), true);
   assert.equal(actionRequiresHandoff({ text: "Proceed to checkout" }), true);
+  assert.equal(actionRequiresHandoff({ text: "Continuar" }), true);
+  assert.equal(actionRequiresHandoff({ text: "Agregar al carrito" }), true);
   assert.equal(actionRequiresHandoff({ text: "Seleccionar zona" }), false);
 });
 

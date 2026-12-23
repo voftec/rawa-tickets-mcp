@@ -41,8 +41,8 @@ La información publicada para esta venta indica un plazo de **10 minutos** dent
 ## Instalación
 
 ```bash
-git clone https://github.com/voftec/rawayana-tickets.git
-cd rawayana-tickets
+git clone https://github.com/voftec/rawa-tickets-mcp.git
+cd rawa-tickets-mcp
 npm install
 npm run build
 ```
@@ -54,15 +54,15 @@ Claude Desktop y Gemini CLI pueden lanzar el servidor como proceso local:
 ```json
 {
   "mcpServers": {
-    "rawayana-tickets": {
+    "rawa-tickets-mcp": {
       "command": "node",
-      "args": ["/ruta/absoluta/rawayana-tickets/dist/index.js"]
+      "args": ["/ruta/absoluta/rawa-tickets-mcp/dist/index.js"]
     }
   }
 }
 ```
 
-En Windows, usa una ruta como `C:\\Users\\TU_USUARIO\\rawayana-tickets\\dist\\index.js`.
+En Windows, usa una ruta como `C:\\Users\\TU_USUARIO\\rawa-tickets-mcp\\dist\\index.js`.
 
 ### Streamable HTTP local
 
@@ -94,7 +94,7 @@ El agente debe confirmar con la persona la fecha, sección, fila, cantidad, pref
 | Variable | Valor predeterminado |
 | --- | --- |
 | `RAWAYANA_CHROME_PATH` | Chrome o Edge detectado automáticamente |
-| `RAWAYANA_CHROME_PROFILE` | `~/.rawayana-tickets/chrome-profile` |
+| `RAWAYANA_CHROME_PROFILE` | `~/.rawa-tickets-mcp/chrome-profile` |
 | `RAWAYANA_CDP_PORT` | `9222` |
 | `RAWAYANA_APPROVAL_PORT` | `3737` |
 | `RAWAYANA_MCP_PORT` | `3740` |
@@ -106,3 +106,7 @@ El agente debe confirmar con la persona la fecha, sección, fila, cantidad, pref
 - No captura cuerpos de solicitudes, cookies ni cabeceras de autenticación.
 - No entra al checkout ni interactúa con el pago.
 - Usa un perfil de Chrome dedicado para no tocar el perfil personal.
+
+## Licencia
+
+MIT.

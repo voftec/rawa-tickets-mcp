@@ -40,3 +40,52 @@ test("no mezcla filas para cumplir una solicitud contigua", () => {
   );
   assert.deepEqual(selected, []);
 });
+
+test("encuentra 2, 3 o más asientos cercanos sin exigir continuidad exacta", () => {
+  const candidates = [
+    seat("C", 1),
+    seat("C", 3),
+    seat("C", 5),
+    seat("C", 9),
+    seat("C", 10),
+  ];
+  assert.deepEqual(
+    chooseSeats(candidates, 3, false, 2).map((candidate) => candidate.number),
+    ["1", "3", "5"],
+  );
+  assert.deepEqual(
+    chooseSeats(candidates, 2, false, 1).map((candidate) => candidate.number),
+    ["9", "10"],
+  );
+});
+
+test("elige el grupo más compacto entre varias filas", () => {
+  const candidates = [
+    seat("C", 1),
+    seat("C", 3),
+    seat("C", 8),
+    seat("D", 4),
+    seat("D", 5),
+    seat("D", 6),
+  ];
+  assert.deepEqual(
+    chooseSeats(candidates, 3, false, 2).map((candidate) => `${candidate.row}${candidate.number}`),
+    ["D4", "D5", "D6"],
+  );
+});
+
+test("ignora asientos inválidos y no inventa continuidad alfanumérica", () => {
+  const invalid: SeatCandidate = { ...seat("C", 1), number: "A", row: "" };
+  const selected = chooseSeats([invalid, seat("C", 10), seat("C", 12)], 2, true);
+  assert.deepEqual(selected, []);
+});
+
+test("rechaza cantidades imposibles aunque haya asientos sueltos", () => {
+  const selected = chooseSeats(
+    [seat("C", 1), seat("C", 4), seat("C", 9), seat("D", 2), seat("D", 8)],
+    3,
+    false,
+    2,
+  );
+  assert.deepEqual(selected, []);
+});

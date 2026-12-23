@@ -312,6 +312,13 @@ export function createRawayanaServer(browserSession?: BrowserSession): {
           .boolean()
           .default(false)
           .describe("Exige números consecutivos en la misma fila."),
+        maxGap: z
+          .number()
+          .int()
+          .min(1)
+          .max(10)
+          .optional()
+          .describe("Si no son contiguos, separación máxima permitida entre asientos vecinos."),
         autoSelect: z
           .boolean()
           .default(false)

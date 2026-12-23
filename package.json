@@ -1,10 +1,10 @@
 {
-  "name": "rawayana-tickets",
+  "name": "rawa-tickets-mcp",
   "version": "0.1.0",
   "description": "MCP human-in-the-loop para comprar entradas desde una sesión real de Chrome",
   "type": "module",
   "bin": {
-    "rawayana-tickets": "./dist/index.js"
+    "rawa-tickets-mcp": "./dist/index.js"
   },
   "files": [
     "dist"

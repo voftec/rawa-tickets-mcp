@@ -29,16 +29,19 @@ type NetworkEntry = {
 
 type QueueWatch = {
   id: string;
+  page: Page;
   state: "watching" | "ready" | "failed" | "stopped";
   startedAt: string;
   initialUrl: string;
   currentUrl: string;
   message: string;
   timer?: NodeJS.Timeout;
+  inFlight?: boolean;
 };
 
 type AvailabilityWatch = {
   id: string;
+  page: Page;
   state: "watching" | "matched" | "reserved" | "failed" | "stopped";
   startedAt: string;
   selector: string;
@@ -49,6 +52,7 @@ type AvailabilityWatch = {
   reservedAt?: string;
   expiresAt?: string;
   timer?: NodeJS.Timeout;
+  inFlight?: boolean;
 };
 
 export type SeatCandidate = {
@@ -60,48 +64,100 @@ export type SeatCandidate = {
   available: boolean;
 };
 
+function seatNumber(seat: SeatCandidate): number {
+  const match = seat.number.match(/\d+/);
+  return match ? Number(match[0]) : Number.POSITIVE_INFINITY;
+}
+
+function validSeat(seat: SeatCandidate): boolean {
+  return (
+    Number.isFinite(seat.seatId) &&
+    seat.row.trim().length > 0 &&
+    Number.isFinite(seatNumber(seat))
+  );
+}
+
+function sortedBySeatNumber(seats: SeatCandidate[]): SeatCandidate[] {
+  return [...seats].sort((left, right) => {
+    const numeric = seatNumber(left) - seatNumber(right);
+    return numeric || left.seatId - right.seatId;
+  });
+}
+
+function bestNearbyGroup(
+  seats: SeatCandidate[],
+  quantity: number,
+  maxGap: number,
+): SeatCandidate[] {
+  const ordered = sortedBySeatNumber(seats);
+  let best: SeatCandidate[] = [];
+  let bestSpan = Number.POSITIVE_INFINITY;
+  for (let start = 0; start <= ordered.length - quantity; start += 1) {
+    const group = ordered.slice(start, start + quantity);
+    const numbers = group.map(seatNumber);
+    const gaps = numbers.slice(1).map((number, index) => number - numbers[index]);
+    if (gaps.some((gap) => gap < 1 || gap > maxGap)) continue;
+    const span = numbers[numbers.length - 1] - numbers[0];
+    if (span < bestSpan) {
+      best = group;
+      bestSpan = span;
+    }
+  }
+  return best;
+}
+
 export function chooseSeats(
   candidates: SeatCandidate[],
   quantity: number,
   contiguous: boolean,
+  maxGap?: number,
 ): SeatCandidate[] {
-  if (!contiguous) return candidates.slice(0, quantity);
+  const usable = candidates.filter(validSeat);
+  if (quantity < 1 || usable.length < quantity) return [];
+  if (!contiguous && maxGap == null) return usable.slice(0, quantity);
+
   const byRow = new Map<string, SeatCandidate[]>();
-  for (const candidate of candidates) {
+  for (const candidate of usable) {
     const row = byRow.get(candidate.row) ?? [];
     row.push(candidate);
     byRow.set(candidate.row, row);
   }
+
+  let best: SeatCandidate[] = [];
+  let bestSpan = Number.POSITIVE_INFINITY;
   for (const row of byRow.values()) {
-    row.sort((left, right) => Number(left.number) - Number(right.number));
-    for (let start = 0; start <= row.length - quantity; start += 1) {
-      const group = row.slice(start, start + quantity);
-      const first = Number(group[0]?.number);
-      if (
-        Number.isFinite(first) &&
-        group.every((seat, index) => Number(seat.number) === first + index)
-      ) {
-        return group;
-      }
+    const group = contiguous
+      ? bestNearbyGroup(row, quantity, 1)
+      : bestNearbyGroup(row, quantity, Math.max(1, maxGap ?? 1));
+    if (group.length !== quantity) continue;
+    const first = seatNumber(group[0]);
+    const last = seatNumber(group[group.length - 1]);
+    const span = last - first;
+    if (span < bestSpan) {
+      best = group;
+      bestSpan = span;
     }
   }
-  return [];
+  return best;
 }
 
 type SeatWatch = {
   id: string;
+  page: Page;
   state: "watching" | "matched" | "reserved" | "failed" | "stopped";
   startedAt: string;
   section: string;
   row?: string;
   quantity: number;
   contiguous: boolean;
+  maxGap?: number;
   autoSelect: boolean;
   message: string;
   matched?: SeatCandidate[];
   reservedAt?: string;
   expiresAt?: string;
   timer?: NodeJS.Timeout;
+  inFlight?: boolean;
 };
 
 const DEFAULT_CDP_PORT = Number(process.env.RAWAYANA_CDP_PORT ?? 9222);
@@ -274,7 +330,7 @@ export class BrowserSession {
   async snapshot(): Promise<Record<string, unknown>> {
     const page = await this.activePage();
     const elements = await page.locator(
-      "a,button,input,select,textarea,[role='button'],[role='link'],[tabindex]",
+      "a,button,input,select,textarea,[role='button'],[role='link'],[tabindex],g.sectionZoneSvg",
     ).evaluateAll((nodes) => {
       let index = 0;
       return nodes.flatMap((node) => {
@@ -361,7 +417,17 @@ export class BrowserSession {
       };
     }
 
-    await locator.click();
+    try {
+      await locator.click({ timeout: 3_000 });
+    } catch (error) {
+      const tag = await locator.evaluate((node) => node.tagName.toLowerCase());
+      if (tag !== "g" && tag !== "svg" && tag !== "path") throw error;
+      await locator.evaluate((node) => {
+        node.dispatchEvent(
+          new MouseEvent("click", { bubbles: true, cancelable: true, view: window }),
+        );
+      });
+    }
     return this.pageState(page);
   }
 
@@ -479,6 +545,7 @@ export class BrowserSession {
 
     const watch: QueueWatch = {
       id: crypto.randomUUID(),
+      page,
       state: "watching",
       startedAt: new Date().toISOString(),
       initialUrl: redactUrl(page.url()),
@@ -488,9 +555,11 @@ export class BrowserSession {
     this.queueWatch = watch;
 
     const inspect = async (): Promise<void> => {
-      if (watch.state !== "watching") return;
+      if (watch.state !== "watching" || watch.inFlight) return;
+      watch.inFlight = true;
       try {
-        const currentPage = await this.activePage();
+        const currentPage = watch.page;
+        if (currentPage.isClosed()) throw new Error("La pestaña vigilada fue cerrada.");
         const bodyText = await currentPage.locator("body").innerText().catch(() => "");
         const title = await currentPage.title();
         watch.currentUrl = redactUrl(currentPage.url());
@@ -509,6 +578,8 @@ export class BrowserSession {
         watch.state = "failed";
         watch.message = error instanceof Error ? error.message : String(error);
         if (watch.timer) clearInterval(watch.timer);
+      } finally {
+        watch.inFlight = false;
       }
     };
 
@@ -648,6 +719,7 @@ export class BrowserSession {
 
     const watch: AvailabilityWatch = {
       id: crypto.randomUUID(),
+      page,
       state: "watching",
       startedAt: new Date().toISOString(),
       selector: options.selector,
@@ -658,9 +730,11 @@ export class BrowserSession {
     this.availabilityWatch = watch;
 
     const inspect = async (): Promise<void> => {
-      if (watch.state !== "watching") return;
+      if (watch.state !== "watching" || watch.inFlight) return;
+      watch.inFlight = true;
       try {
-        const currentPage = await this.activePage();
+        const currentPage = watch.page;
+        if (currentPage.isClosed()) throw new Error("La pestaña vigilada fue cerrada.");
         const locator = currentPage.locator(options.selector);
         const candidates = await locator.evaluateAll((nodes) =>
           nodes.map((node, index) => {
@@ -719,6 +793,8 @@ export class BrowserSession {
         watch.state = "failed";
         watch.message = error instanceof Error ? error.message : String(error);
         if (watch.timer) clearInterval(watch.timer);
+      } finally {
+        watch.inFlight = false;
       }
     };
 
@@ -762,7 +838,7 @@ export class BrowserSession {
     limit: number;
   }): Promise<Record<string, unknown>> {
     const page = await this.activePage();
-    const frame = page.frames().find((candidate) => /SimPPMap\.html/i.test(candidate.url()));
+    const frame = await this.seatMapFrame(page);
     if (!frame) {
       return {
         status: "map_not_ready",
@@ -786,7 +862,10 @@ export class BrowserSession {
 
         return Object.values(objects)
           .map((item) => item?.payload)
-          .filter((seat): seat is Record<string, unknown> => Boolean(seat?.ID))
+          .filter(
+            (seat): seat is Record<string, unknown> =>
+              seat != null && Boolean(seat.ID) && seat.Fila != null && seat.Numero != null,
+          )
           .map((seat) => {
             const available =
               !seat.unavailable && !seat.isSold && !seat.isExpired && !seat.selected;
@@ -830,6 +909,7 @@ export class BrowserSession {
     row?: string;
     quantity: number;
     contiguous: boolean;
+    maxGap?: number;
     autoSelect: boolean;
     holdMinutes: number;
   }): Promise<Record<string, unknown>> {
@@ -846,21 +926,25 @@ export class BrowserSession {
 
     const watch: SeatWatch = {
       id: crypto.randomUUID(),
+      page,
       state: "watching",
       startedAt: new Date().toISOString(),
       section: options.section,
       row: options.row,
       quantity: options.quantity,
       contiguous: options.contiguous,
+      maxGap: options.maxGap,
       autoSelect: options.autoSelect,
       message: "Escuchando el estado de reservas del mapa.",
     };
     this.seatWatch = watch;
 
     const inspect = async (): Promise<void> => {
-      if (watch.state !== "watching") return;
+      if (watch.state !== "watching" || watch.inFlight) return;
+      watch.inFlight = true;
       try {
-        const currentPage = await this.activePage();
+        const currentPage = watch.page;
+        if (currentPage.isClosed()) throw new Error("La pestaña vigilada fue cerrada.");
         const frame = currentPage
           .frames()
           .find((candidate) => /SimPPMap\.html/i.test(candidate.url()));
@@ -877,7 +961,12 @@ export class BrowserSession {
             limit: 5_000,
           })
         ).seats as SeatCandidate[];
-        const selected = chooseSeats(candidates, options.quantity, options.contiguous);
+        const selected = chooseSeats(
+          candidates,
+          options.quantity,
+          options.contiguous,
+          options.maxGap,
+        );
         if (selected.length < options.quantity) {
           watch.message = `Hay ${candidates.length} asientos que coinciden; se necesitan ${options.quantity}.`;
           return;
@@ -890,7 +979,7 @@ export class BrowserSession {
         await currentPage.bringToFront();
 
         if (options.autoSelect) {
-          const result = await frame.evaluate((seatIds) => {
+          const result = await frame.evaluate(async (seatIds) => {
             const scope = window as unknown as {
               obj?: Record<
                 string,
@@ -902,7 +991,7 @@ export class BrowserSession {
               >;
             };
             if (!scope.obj) {
-              return { selected: [], missing: seatIds };
+              return { selected: [], missing: seatIds, reverted: [] as number[] };
             }
             const selected: number[] = [];
             const missing: number[] = [];
@@ -921,12 +1010,20 @@ export class BrowserSession {
               item.payload.onClick?.(item, 0, 0);
               selected.push(seatId);
             }
-            return { selected, missing };
+            await new Promise((resolve) => setTimeout(resolve, 900));
+            const reverted = selected.filter((seatId) => {
+              const payload = scope.obj?.[String(seatId)]?.payload;
+              return !payload?.selected || Boolean(payload.unavailable || payload.isSold);
+            });
+            return { selected, missing, reverted };
           }, selected.map((seat) => seat.seatId));
 
-          if (result.selected.length !== options.quantity) {
+          if (result.selected.length !== options.quantity || result.reverted.length > 0) {
             watch.state = "failed";
-            watch.message = `Solo se pudieron seleccionar ${result.selected.length} de ${options.quantity} asientos.`;
+            watch.message =
+              result.reverted.length > 0
+                ? "El servidor revirtió una o más reservas; no las confirmó como seleccionadas."
+                : `Solo se pudieron seleccionar ${result.selected.length} de ${options.quantity} asientos.`;
             return;
           }
           const reservedAt = new Date();
@@ -941,6 +1038,8 @@ export class BrowserSession {
         watch.state = "failed";
         watch.message = error instanceof Error ? error.message : String(error);
         if (watch.timer) clearInterval(watch.timer);
+      } finally {
+        watch.inFlight = false;
       }
     };
 
@@ -988,6 +1087,16 @@ export class BrowserSession {
     return this.networkEntries
       .filter((entry) => !expression || expression.test(entry.url))
       .slice(-Math.min(Math.max(limit, 1), 200));
+  }
+
+  private async seatMapFrame(page: Page, timeoutMs = 4_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const frame = page.frames().find((candidate) => /SimPPMap\.html/i.test(candidate.url()));
+      if (frame) return frame;
+      await page.waitForTimeout(150);
+    }
+    return undefined;
   }
 
   private async activePage(): Promise<Page> {
@@ -1049,17 +1158,17 @@ export class BrowserSession {
   }
 
   private publicQueueWatch(watch: QueueWatch): Record<string, unknown> {
-    const { timer: _timer, ...result } = watch;
+    const { timer: _timer, page: _page, inFlight: _inFlight, ...result } = watch;
     return result;
   }
 
   private publicAvailabilityWatch(watch: AvailabilityWatch): Record<string, unknown> {
-    const { timer: _timer, ...result } = watch;
+    const { timer: _timer, page: _page, inFlight: _inFlight, ...result } = watch;
     return result;
   }
 
   private publicSeatWatch(watch: SeatWatch): Record<string, unknown> {
-    const { timer: _timer, ...result } = watch;
+    const { timer: _timer, page: _page, inFlight: _inFlight, ...result } = watch;
     return result;
   }
 }
