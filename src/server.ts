@@ -152,6 +152,33 @@ export function createRawayanaServer(browserSession?: BrowserSession): {
   );
 
   server.registerTool(
+    "event_dates",
+    {
+      title: "Ver fechas",
+      description: "Lista las seis funciones publicadas y cuáles están agotadas.",
+      inputSchema: {},
+    },
+    () => tool(() => browser.eventDates()),
+  );
+
+  server.registerTool(
+    "event_date_change",
+    {
+      title: "Cambiar fecha",
+      description:
+        "Cambia a otra función conservando la sesión humana y detiene los monitores de la fecha anterior.",
+      inputSchema: {
+        date: z
+          .string()
+          .min(1)
+          .max(50)
+          .describe("Fecha 2027-04-02, 02/04 o número de función."),
+      },
+    },
+    ({ date }) => tool(() => browser.changeEventDate(date)),
+  );
+
+  server.registerTool(
     "queue_watch_status",
     {
       title: "Estado de cola virtual",
@@ -159,6 +186,17 @@ export function createRawayanaServer(browserSession?: BrowserSession): {
       inputSchema: {},
     },
     () => tool(() => browser.queueWatchStatus()),
+  );
+
+  server.registerTool(
+    "queue_session_diagnostics",
+    {
+      title: "Diagnosticar sesión de cola",
+      description:
+        "Comprueba si varias pestañas comparten el mismo puesto o pase de cola. Devuelve huellas irreversibles, nunca los tokens.",
+      inputSchema: {},
+    },
+    () => tool(() => browser.queueSessionDiagnostics()),
   );
 
   server.registerTool(
@@ -242,6 +280,67 @@ export function createRawayanaServer(browserSession?: BrowserSession): {
       inputSchema: {},
     },
     () => tool(() => browser.stopAvailabilityWatch()),
+  );
+
+  server.registerTool(
+    "seat_map_search",
+    {
+      title: "Buscar asientos del mapa",
+      description:
+        "Busca asientos por sección y fila usando los IDs y el estado de reservas que alimentan el mapa, sin interpretar colores.",
+      inputSchema: {
+        section: z.string().min(1).max(100).describe("Zona o sección, por ejemplo Z-123."),
+        row: z.string().min(1).max(30).optional().describe("Fila, por ejemplo C."),
+        availableOnly: z.boolean().default(true),
+        limit: z.number().int().min(1).max(5_000).default(100),
+      },
+    },
+    (options) => tool(() => browser.seatMapSearch(options)),
+  );
+
+  server.registerTool(
+    "seat_availability_start",
+    {
+      title: "Esperar disponibilidad de asientos",
+      description:
+        "Escucha el estado que el servidor de reservas entrega al mapa y selecciona por ID cuando aparecen suficientes asientos. El humano debe confirmar sección, fila y cantidad antes de activar autoSelect.",
+      inputSchema: {
+        section: z.string().min(1).max(100).describe("Zona o sección, por ejemplo Z-123."),
+        row: z.string().min(1).max(30).optional().describe("Fila exacta, por ejemplo C."),
+        quantity: z.number().int().min(1).max(10),
+        contiguous: z
+          .boolean()
+          .default(false)
+          .describe("Exige números consecutivos en la misma fila."),
+        autoSelect: z
+          .boolean()
+          .default(false)
+          .describe("Selecciona inmediatamente al coincidir; false solo avisa."),
+        holdMinutes: z.number().int().min(1).max(30).default(10),
+      },
+    },
+    (options) => tool(() => browser.startSeatWatch(options)),
+  );
+
+  server.registerTool(
+    "seat_availability_status",
+    {
+      title: "Estado de disponibilidad de asientos",
+      description:
+        "Indica cuántos asientos coinciden, cuáles se seleccionaron y cuánto queda de la reserva.",
+      inputSchema: {},
+    },
+    () => tool(() => browser.seatWatchStatus()),
+  );
+
+  server.registerTool(
+    "seat_availability_stop",
+    {
+      title: "Detener espera de asientos",
+      description: "Detiene el monitor programático de asientos.",
+      inputSchema: {},
+    },
+    () => tool(() => browser.stopSeatWatch()),
   );
 
   server.registerTool(

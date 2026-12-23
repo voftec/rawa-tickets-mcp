@@ -8,7 +8,7 @@ MCP human-in-the-loop para buscar y reservar entradas de Rawayana 2027 en Ticket
 2. Si aparece Cloudflare, el agente se detiene y pide intervención humana.
 3. La persona completa la verificación en esa misma ventana. El MCP no resuelve ni evade el desafío.
 4. Playwright mantiene la misma sesión, perfil y cookies, y el agente continúa desde allí.
-5. El agente vigila la cola y los cambios de disponibilidad, y selecciona la zona y cantidad indicadas.
+5. El agente vigila la cola y escucha el estado de reservas que alimenta el mapa. Busca por fecha, sección, fila y cantidad, con asientos contiguos opcionales.
 6. Al llegar al checkout, el MCP se detiene y devuelve el control. Esa página y el pago quedan completamente en manos de la persona.
 
 La información publicada para esta venta indica un plazo de **10 minutos** dentro del checkout. El monitor devuelve el tiempo restante desde que selecciona las ubicaciones.
@@ -22,9 +22,13 @@ La información publicada para esta venta indica un plazo de **10 minutos** dent
 | `browser_click` | Hace clic y se detiene antes de entrar al checkout. |
 | `browser_fill` | Llena datos normales y bloquea campos sensibles. |
 | `human_handoff` | Trae Chrome al frente para Cloudflare o datos sensibles. |
+| `event_dates` / `event_date_change` | Lista funciones o cambia de fecha conservando la sesión. |
 | `queue_watch_*` | Vigila la fila virtual en segundo plano. |
+| `queue_session_diagnostics` | Detecta pases de cola duplicados entre pestañas sin exponerlos. |
 | `browser_inspect` | Lee atributos y colores DOM/SVG de la disponibilidad. |
 | `availability_watch_*` | Detecta cambios y selecciona la cantidad solicitada. |
+| `seat_map_search` | Busca IDs de asiento por sección y fila. |
+| `seat_availability_*` | Espera el estado real del mapa y selecciona por ID. |
 | `network_log` | Observa URLs, métodos y estados sin cuerpos, cookies ni cabeceras. |
 | `approval_*` | Gestiona la autorización humana de la acción final. |
 
@@ -74,7 +78,15 @@ El endpoint queda en `http://127.0.0.1:3740/mcp`. Solo escucha en la máquina lo
 
 > Abre Rawayana Tickets. Si aparece Cloudflare, pídeme que lo complete. Después busca dos entradas para la fecha y zona que te indique. Espera la cola y la disponibilidad sin saltarte controles. Selecciona las ubicaciones al aparecer y avísame cuando toque entrar al checkout.
 
-El agente debe confirmar con la persona la fecha, zona, precio máximo y cantidad antes de activar `availability_watch_start`.
+El agente debe confirmar con la persona la fecha, sección, fila, cantidad, preferencia de asientos contiguos y precio máximo antes de activar `seat_availability_start` con `autoSelect: true`.
+
+## Señales observadas
+
+- Cada función anuncia si requiere cola y el nombre del recurso que debe autorizarse.
+- Ticketmundo conserva el puesto activo en `sessionStorage`, valida que el recurso autorizado coincida y envía un heartbeat cada 30 segundos.
+- Si una pestaña intenta usar un puesto autorizado para otro recurso, el cliente abandona ese puesto y vuelve a la landing. Por eso el MCP cambia de fecha en la misma pestaña y no mantiene dos colas simultáneas.
+- El mapa consulta su servidor de reservas cada 500 ms. La respuesta distingue asientos liberados, vendidos, bloqueados, reservados por terceros y reservados por la sesión.
+- `seat_availability_start` lee ese estado ya cargado por la página. No añade sondeos al endpoint ni deduce disponibilidad por color.
 
 ## Configuración opcional
 

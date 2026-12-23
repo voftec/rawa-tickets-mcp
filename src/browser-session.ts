@@ -51,8 +51,69 @@ type AvailabilityWatch = {
   timer?: NodeJS.Timeout;
 };
 
+export type SeatCandidate = {
+  seatId: number;
+  section: string;
+  sectionId?: string;
+  row: string;
+  number: string;
+  available: boolean;
+};
+
+export function chooseSeats(
+  candidates: SeatCandidate[],
+  quantity: number,
+  contiguous: boolean,
+): SeatCandidate[] {
+  if (!contiguous) return candidates.slice(0, quantity);
+  const byRow = new Map<string, SeatCandidate[]>();
+  for (const candidate of candidates) {
+    const row = byRow.get(candidate.row) ?? [];
+    row.push(candidate);
+    byRow.set(candidate.row, row);
+  }
+  for (const row of byRow.values()) {
+    row.sort((left, right) => Number(left.number) - Number(right.number));
+    for (let start = 0; start <= row.length - quantity; start += 1) {
+      const group = row.slice(start, start + quantity);
+      const first = Number(group[0]?.number);
+      if (
+        Number.isFinite(first) &&
+        group.every((seat, index) => Number(seat.number) === first + index)
+      ) {
+        return group;
+      }
+    }
+  }
+  return [];
+}
+
+type SeatWatch = {
+  id: string;
+  state: "watching" | "matched" | "reserved" | "failed" | "stopped";
+  startedAt: string;
+  section: string;
+  row?: string;
+  quantity: number;
+  contiguous: boolean;
+  autoSelect: boolean;
+  message: string;
+  matched?: SeatCandidate[];
+  reservedAt?: string;
+  expiresAt?: string;
+  timer?: NodeJS.Timeout;
+};
+
 const DEFAULT_CDP_PORT = Number(process.env.RAWAYANA_CDP_PORT ?? 9222);
 const DEFAULT_START_URL = "https://rawayana2027.ticketmundo.com.ve/";
+const EVENT_DATES = [
+  { date: "2027-04-02", functionNumber: 1, eventId: 3274, soldOut: false },
+  { date: "2027-04-03", functionNumber: 2, soldOut: true },
+  { date: "2027-04-04", functionNumber: 3, eventId: 3287, soldOut: false },
+  { date: "2027-04-09", functionNumber: 4, eventId: 3291, soldOut: false },
+  { date: "2027-04-10", functionNumber: 5, soldOut: true },
+  { date: "2027-04-11", functionNumber: 6, soldOut: true },
+] as const;
 
 function chromeCandidates(): string[] {
   if (process.env.RAWAYANA_CHROME_PATH) return [process.env.RAWAYANA_CHROME_PATH];
@@ -123,6 +184,7 @@ export class BrowserSession {
   private trackedPages = new WeakSet<Page>();
   private queueWatch?: QueueWatch;
   private availabilityWatch?: AvailabilityWatch;
+  private seatWatch?: SeatWatch;
 
   constructor(
     private readonly approvals: ApprovalServer,
@@ -193,6 +255,7 @@ export class BrowserSession {
   async stop(): Promise<void> {
     if (this.queueWatch?.timer) clearInterval(this.queueWatch.timer);
     if (this.availabilityWatch?.timer) clearInterval(this.availabilityWatch.timer);
+    if (this.seatWatch?.timer) clearInterval(this.seatWatch.timer);
     await this.browser?.close();
     this.browser = undefined;
     await this.approvals.stop();
@@ -356,6 +419,60 @@ export class BrowserSession {
     };
   }
 
+  eventDates(): Record<string, unknown> {
+    return {
+      event: "Rawayana 2027 · Caracas",
+      dates: EVENT_DATES,
+    };
+  }
+
+  async changeEventDate(date: string): Promise<Record<string, unknown>> {
+    const normalized = date.trim().toLowerCase();
+    const numericDate =
+      normalized.match(/2027[-/]0?4[-/]0?(\d{1,2})/)?.[1] ??
+      normalized.match(/0?(\d{1,2})[-/]0?4(?:[-/]2027)?/)?.[1];
+    const functionNumber = normalized.match(/(?:funci[oó]n|function)\s*(\d)/)?.[1];
+    const dayFromWords = normalized.match(/\b(2|3|4|9|10|11)\b/)?.[1];
+    const target = EVENT_DATES.find(
+      (candidate) =>
+        candidate.date.endsWith(`-${String(numericDate ?? dayFromWords).padStart(2, "0")}`) ||
+        candidate.functionNumber === Number(functionNumber),
+    );
+    if (!target) {
+      return {
+        status: "invalid_date",
+        message: "Usa una de las seis fechas publicadas para Rawayana 2027.",
+        dates: EVENT_DATES,
+      };
+    }
+    if (target.soldOut || !("eventId" in target)) {
+      return {
+        status: "sold_out",
+        message: `La función ${target.functionNumber} del ${target.date} está marcada como agotada.`,
+        date: target,
+      };
+    }
+
+    this.stopQueueWatch();
+    this.stopAvailabilityWatch();
+    this.stopSeatWatch();
+    const page = await this.activePage();
+    await page.goto(`https://ticketsve.ticketmundo.com.ve/event/preselection/${target.eventId}`, {
+      waitUntil: "domcontentloaded",
+    });
+    const state = await this.pageState(page);
+    const bodyText = await page.locator("body").innerText().catch(() => "");
+    const humanRequired = await this.hasHumanChallenge(page, bodyText);
+    return {
+      status: humanRequired ? "human_required" : "date_changed",
+      date: target,
+      ...state,
+      instruction: humanRequired
+        ? "El humano debe completar la verificación en esta misma ventana."
+        : "Inicia queue_watch_start si la fecha abrió una cola virtual.",
+    };
+  }
+
   async startQueueWatch(intervalSeconds = 5): Promise<Record<string, unknown>> {
     const page = await this.activePage();
     if (this.queueWatch?.timer) clearInterval(this.queueWatch.timer);
@@ -405,6 +522,66 @@ export class BrowserSession {
       return { state: "not_started", message: "La vigilancia de cola no está activa." };
     }
     return this.publicQueueWatch(this.queueWatch);
+  }
+
+  async queueSessionDiagnostics(): Promise<Record<string, unknown>> {
+    if (!this.browser) {
+      throw new Error("El navegador no está conectado. Ejecuta browser_start primero.");
+    }
+    const pages = this.browser
+      .contexts()
+      .flatMap((context) => context.pages())
+      .filter((page) => /ticketmundo\.(?:com|com\.ve|live)/i.test(page.url()));
+    const tabs = await Promise.all(
+      pages.map(async (page, index) => {
+        const state = await page
+          .evaluate(async () => {
+            const digest = async (value: string | null): Promise<string | null> => {
+              if (!value) return null;
+              const bytes = new TextEncoder().encode(value);
+              const hash = await crypto.subtle.digest("SHA-256", bytes);
+              return [...new Uint8Array(hash)]
+                .slice(0, 6)
+                .map((byte) => byte.toString(16).padStart(2, "0"))
+                .join("");
+            };
+            const queueHost = sessionStorage.getItem("tm-cola-puesto");
+            const presalePass = sessionStorage.getItem("tm-preventa-pase");
+            return {
+              queueHostPresent: Boolean(queueHost),
+              queueHostFingerprint: await digest(queueHost),
+              presalePassPresent: Boolean(presalePass),
+              presalePassFingerprint: await digest(presalePass),
+              presaleLandingPresent: Boolean(sessionStorage.getItem("tm-preventa-landing")),
+              presaleContextPresent: Boolean(sessionStorage.getItem("tm-preventa-contexto")),
+            };
+          })
+          .catch(() => ({
+            queueHostPresent: false,
+            queueHostFingerprint: null,
+            presalePassPresent: false,
+            presalePassFingerprint: null,
+            presaleLandingPresent: false,
+            presaleContextPresent: false,
+          }));
+        return {
+          tab: index + 1,
+          url: redactUrl(page.url()),
+          ...state,
+        };
+      }),
+    );
+    const fingerprints = tabs
+      .map((tab) => tab.queueHostFingerprint)
+      .filter((value): value is string => Boolean(value));
+    const duplicateQueueHost = new Set(fingerprints).size < fingerprints.length;
+    return {
+      tabs,
+      duplicateQueueHost,
+      interpretation: duplicateQueueHost
+        ? "Dos pestañas comparten el mismo puesto de cola. Una salida o cambio de recurso puede invalidar la otra."
+        : "No hay un puesto de cola duplicado entre las pestañas observadas.",
+    };
   }
 
   stopQueueWatch(): Record<string, unknown> {
@@ -578,6 +755,219 @@ export class BrowserSession {
     return this.publicAvailabilityWatch(this.availabilityWatch);
   }
 
+  async seatMapSearch(options: {
+    section: string;
+    row?: string;
+    availableOnly: boolean;
+    limit: number;
+  }): Promise<Record<string, unknown>> {
+    const page = await this.activePage();
+    const frame = page.frames().find((candidate) => /SimPPMap\.html/i.test(candidate.url()));
+    if (!frame) {
+      return {
+        status: "map_not_ready",
+        message: "El mapa de asientos todavía no está abierto.",
+      };
+    }
+
+    const seats = await frame.evaluate(
+      ({ section, row, availableOnly, limit }) => {
+        const normalize = (value: unknown): string =>
+          String(value ?? "")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^a-zA-Z0-9]/g, "")
+            .toLowerCase();
+        const expectedSection = normalize(section);
+        const expectedRow = row ? normalize(row) : undefined;
+        const objects = (window as unknown as { obj?: Record<string, { payload?: Record<string, unknown> }> })
+          .obj;
+        if (!objects) return [];
+
+        return Object.values(objects)
+          .map((item) => item?.payload)
+          .filter((seat): seat is Record<string, unknown> => Boolean(seat?.ID))
+          .map((seat) => {
+            const available =
+              !seat.unavailable && !seat.isSold && !seat.isExpired && !seat.selected;
+            return {
+              seatId: Number(seat.ID),
+              section: String(seat.Seccion ?? seat.Zona ?? ""),
+              sectionId: seat.SeccionID == null ? undefined : String(seat.SeccionID),
+              row: String(seat.Fila ?? ""),
+              number: String(seat.Numero ?? ""),
+              available,
+            };
+          })
+          .filter(
+            (seat) =>
+              normalize(seat.section) === expectedSection &&
+              (!expectedRow || normalize(seat.row) === expectedRow) &&
+              (!availableOnly || seat.available),
+          )
+          .sort((left, right) =>
+            left.row === right.row
+              ? Number(left.number) - Number(right.number)
+              : left.row.localeCompare(right.row),
+          )
+          .slice(0, limit);
+      },
+      options,
+    );
+
+    return {
+      status: "ready",
+      source: "ticketmundo_reservation_state",
+      section: options.section,
+      row: options.row,
+      count: seats.length,
+      seats,
+    };
+  }
+
+  async startSeatWatch(options: {
+    section: string;
+    row?: string;
+    quantity: number;
+    contiguous: boolean;
+    autoSelect: boolean;
+    holdMinutes: number;
+  }): Promise<Record<string, unknown>> {
+    const page = await this.activePage();
+    const bodyText = await page.locator("body").innerText().catch(() => "");
+    if (await this.hasHumanChallenge(page, bodyText)) {
+      return {
+        status: "human_required",
+        message: "Completa la verificación humana antes de vigilar asientos.",
+        url: redactUrl(page.url()),
+      };
+    }
+    if (this.seatWatch?.timer) clearInterval(this.seatWatch.timer);
+
+    const watch: SeatWatch = {
+      id: crypto.randomUUID(),
+      state: "watching",
+      startedAt: new Date().toISOString(),
+      section: options.section,
+      row: options.row,
+      quantity: options.quantity,
+      contiguous: options.contiguous,
+      autoSelect: options.autoSelect,
+      message: "Escuchando el estado de reservas del mapa.",
+    };
+    this.seatWatch = watch;
+
+    const inspect = async (): Promise<void> => {
+      if (watch.state !== "watching") return;
+      try {
+        const currentPage = await this.activePage();
+        const frame = currentPage
+          .frames()
+          .find((candidate) => /SimPPMap\.html/i.test(candidate.url()));
+        if (!frame) {
+          watch.message = "Esperando que se abra el mapa de asientos.";
+          return;
+        }
+
+        const candidates = (
+          await this.seatMapSearch({
+            section: options.section,
+            row: options.row,
+            availableOnly: true,
+            limit: 5_000,
+          })
+        ).seats as SeatCandidate[];
+        const selected = chooseSeats(candidates, options.quantity, options.contiguous);
+        if (selected.length < options.quantity) {
+          watch.message = `Hay ${candidates.length} asientos que coinciden; se necesitan ${options.quantity}.`;
+          return;
+        }
+
+        watch.state = "matched";
+        watch.matched = selected;
+        watch.message = `Encontré ${selected.length} asientos disponibles.`;
+        if (watch.timer) clearInterval(watch.timer);
+        await currentPage.bringToFront();
+
+        if (options.autoSelect) {
+          const result = await frame.evaluate((seatIds) => {
+            const scope = window as unknown as {
+              obj?: Record<string, { payload?: Record<string, unknown> }>;
+              appMap?: {
+                onClick: (item: unknown, x: number, y: number) => void;
+              };
+            };
+            if (!scope.obj || !scope.appMap) {
+              return { selected: [], missing: seatIds };
+            }
+            const selected: number[] = [];
+            const missing: number[] = [];
+            for (const seatId of seatIds) {
+              const item = scope.obj[String(seatId)];
+              if (
+                !item?.payload ||
+                item.payload.unavailable ||
+                item.payload.isSold ||
+                item.payload.isExpired ||
+                item.payload.selected
+              ) {
+                missing.push(seatId);
+                continue;
+              }
+              scope.appMap.onClick(item, 0, 0);
+              selected.push(seatId);
+            }
+            return { selected, missing };
+          }, selected.map((seat) => seat.seatId));
+
+          if (result.selected.length !== options.quantity) {
+            watch.state = "failed";
+            watch.message = `Solo se pudieron seleccionar ${result.selected.length} de ${options.quantity} asientos.`;
+            return;
+          }
+          const reservedAt = new Date();
+          watch.state = "reserved";
+          watch.reservedAt = reservedAt.toISOString();
+          watch.expiresAt = new Date(
+            reservedAt.getTime() + options.holdMinutes * 60_000,
+          ).toISOString();
+          watch.message = `Se seleccionaron ${options.quantity} asientos. El checkout queda en manos del humano.`;
+        }
+      } catch (error) {
+        watch.state = "failed";
+        watch.message = error instanceof Error ? error.message : String(error);
+        if (watch.timer) clearInterval(watch.timer);
+      }
+    };
+
+    watch.timer = setInterval(() => void inspect(), 250);
+    await inspect();
+    return this.publicSeatWatch(watch);
+  }
+
+  seatWatchStatus(): Record<string, unknown> {
+    if (!this.seatWatch) {
+      return { state: "not_started", message: "El monitor de asientos no está activo." };
+    }
+    const result = this.publicSeatWatch(this.seatWatch);
+    if (!this.seatWatch.expiresAt) return result;
+    return {
+      ...result,
+      remainingSeconds: Math.max(
+        0,
+        Math.floor((Date.parse(this.seatWatch.expiresAt) - Date.now()) / 1_000),
+      ),
+    };
+  }
+
+  stopSeatWatch(): Record<string, unknown> {
+    if (!this.seatWatch) return { state: "not_started" };
+    if (this.seatWatch.timer) clearInterval(this.seatWatch.timer);
+    this.seatWatch.state = "stopped";
+    this.seatWatch.message = "Monitor de asientos detenido.";
+    return this.publicSeatWatch(this.seatWatch);
+  }
+
   openApprovalDashboard(): Record<string, unknown> {
     openExternal(this.approvals.url);
     return { status: "opened", approvalUrl: this.approvals.url };
@@ -660,6 +1050,11 @@ export class BrowserSession {
   }
 
   private publicAvailabilityWatch(watch: AvailabilityWatch): Record<string, unknown> {
+    const { timer: _timer, ...result } = watch;
+    return result;
+  }
+
+  private publicSeatWatch(watch: SeatWatch): Record<string, unknown> {
     const { timer: _timer, ...result } = watch;
     return result;
   }
